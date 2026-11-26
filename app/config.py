@@ -32,7 +32,14 @@ class Config:
         # model yang bisa nutupin perut gendut") hanya mencapai 0.623 dan ikut
         # terbuang, padahal model sudah benar melabelinya bully. Sindiran dan
         # sarkasme cenderung berskor menengah, bukan ekstrem.
-        self.BULLY_THRESHOLD: float = float(os.getenv("BULLY_THRESHOLD", "0.6"))
+        #
+        # NILAI INI SUDAH DALAM RUANG PROBABILITAS TERKALIBRASI (lihat
+        # classifier.py TEMPERATURE=0.55). 0.6764 adalah konversi dari ambang
+        # mentah 0.6 (logit_cutoff / T lalu sigmoid), dipilih supaya keputusan
+        # alert IDENTIK dengan sebelum kalibrasi diterapkan -- recall=0.712,
+        # fpr=0.072, presisi=0.879 (test n=1347). JANGAN ubah salah satu
+        # (TEMPERATURE atau BULLY_THRESHOLD) tanpa mengubah yang lain.
+        self.BULLY_THRESHOLD: float = float(os.getenv("BULLY_THRESHOLD", "0.6764"))
 
         raw_packages = os.getenv(
             "MONITORED_PACKAGES",

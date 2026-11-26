@@ -43,6 +43,27 @@ def write_alert(dedup_key: str, data: Dict[str, Any]) -> bool:
         raise
 
 
+def count_alerts_from_sender(uid_anak: str, pengirim: str) -> int:
+    """Jumlah alert bully yang SUDAH TERSIMPAN dari pengirim ini ke anak ini.
+
+    Belum termasuk alert yang baru akan ditulis -- caller yang tambah +1.
+    """
+    from app.firebase_admin_client import get_firestore
+
+    db = get_firestore()
+    query = (
+        db.collection("alerts")
+        .where("uid_anak", "==", uid_anak)
+        .where("pengirim", "==", pengirim)
+    )
+    try:
+        result = query.count().get()
+        return result[0][0].value
+    except AttributeError:
+        # fallback kalau google-cloud-firestore di server belum dukung count()
+        return sum(1 for _ in query.stream())
+
+
 def parent_uids_for_child(child_uid: str) -> List[str]:
     """UID semua orang tua dengan pairing aktif ke anak ini (maks. 2)."""
     from app.firebase_admin_client import get_firestore

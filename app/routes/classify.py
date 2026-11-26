@@ -112,7 +112,7 @@ def classify():
 
     # ---- bully path: explain + store + push ----
     from app.services.explainer import explain
-    from app.services.alert_store import alert_exists, write_alert
+    from app.services.alert_store import alert_exists, count_alerts_from_sender, write_alert
     from app.services.push import send_alert_push_to_parents
 
     # Pesan yang sudah pernah di-alert (dikirim ulang oleh NLS) tidak perlu
@@ -151,6 +151,11 @@ def classify():
             key,
         )
 
+    # Pesan dari pengirim yang sama yang sudah pernah ter-alert sebelumnya.
+    # Alert tetap dikirim walau ini kejadian pertama -- angka ini hanya
+    # informasi tambahan bagi orang tua, bukan gate penahan alert.
+    jumlah_sebelumnya = count_alerts_from_sender(uid_anak=uid, pengirim=payload.sender)
+
     alert_data = {
         # Nama field mengikuti spec Firestore yang dibaca app (Indonesia).
         "dedup_key": payload.dedup_key,
@@ -167,6 +172,7 @@ def classify():
         "penjelasan": explanation.get("penjelasan", ""),
         "kata_kunci": explanation.get("kata_kunci", []),
         "status_tinjau": "belum",
+        "jumlah_alert_pengirim_ini": jumlah_sebelumnya + 1,
     }
 
     # Kalau penulisan gagal, biarkan error naik (jangan balas 200 palsu).

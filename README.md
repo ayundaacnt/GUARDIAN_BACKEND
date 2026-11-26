@@ -60,7 +60,7 @@ Yang paling sering disetel:
 
 | Variabel | Default | Arti |
 |---|---|---|
-| `BULLY_THRESHOLD` | `0.6` | Ambang keputusan alert |
+| `BULLY_THRESHOLD` | `0.6764` | Ambang keputusan alert (ruang probabilitas terkalibrasi, lihat `app/services/classifier.py` `TEMPERATURE`) |
 | `MODEL_FILE` | `best_weights.pt` | Nama berkas bobot di `MODEL_DIR` |
 | `PRELOAD_MODEL` | `false` | Setel `true` di produksi |
 | `DEBUG_INFERENCE` | `false` | Membuka `/api/v1/cek` |

@@ -10,6 +10,14 @@ models/
 Nama file dibaca dari `MODEL_FILE` di `.env` (default `best_weights.pt`), foldernya
 dari `MODEL_DIR` (default `models`). File `*.pt` di-ignore git.
 
+Unduh dari Hugging Face (repo private, perlu `hf auth login` dengan akun yang
+diberi akses):
+
+```bash
+hf download ayundaacnt/guardian-bullying-bilstm best_weights.pt \
+    --local-dir models
+```
+
 ## Base model
 
 Arsitektur, config, dan tokenizer diambil dari `indolem/indobertweet-base-uncased`
