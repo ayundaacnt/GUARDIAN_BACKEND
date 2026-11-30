@@ -8,7 +8,7 @@ from flask import Blueprint, current_app, g, jsonify, request
 from pydantic import BaseModel, Field, field_validator
 
 from app import limiter
-from app.auth import require_auth
+from app.auth import require_auth, uid_or_remote_address
 from app.errors import GuardianError
 
 logger = logging.getLogger(__name__)
@@ -38,7 +38,10 @@ class ClassifyRequest(BaseModel):
 
 @classify_bp.route("/classify", methods=["POST"])
 @require_auth
-@limiter.limit(lambda: current_app.config["GUARDIAN"].RATE_LIMIT_CLASSIFY)
+@limiter.limit(
+    lambda: current_app.config["GUARDIAN"].RATE_LIMIT_CLASSIFY,
+    key_func=uid_or_remote_address,
+)
 def classify():
     """Classify a chat message.
 
@@ -110,8 +113,8 @@ def classify():
             prob_bully=round(prob, 3),
         ), 200
 
-    # ---- bully path: explain + store + push ----
-    from app.services.explainer import explain
+    # ---- bully path: store (template placeholder) + push, lalu Gemini di background ----
+    from app.services.explainer import template_fallback
     from app.services.alert_store import alert_exists, count_alerts_from_sender, write_alert
     from app.services.push import send_alert_push_to_parents
 
@@ -125,18 +128,13 @@ def classify():
         )
         return jsonify(action="alerted"), 200
 
-    # Gagal menjelaskan (mis. kuota Gemini) tidak boleh menggagalkan alert.
+    # Penjelasan asli Gemini butuh sampai ~10 detik (lihat explainer.py) dan
+    # kadang timeout -- itu tidak boleh menahan alert & push ke orang tua.
+    # Alert ditulis dulu dengan teks template placeholder, lalu Gemini
+    # dipanggil di thread terpisah dan menimpa penjelasan/kata_kunci begitu
+    # selesai (lihat _fetch_explanation_async di bawah).
     t_exp0 = time.perf_counter()
-    try:
-        explanation = explain(
-            text=payload.text,
-            label=label,
-            confidence=prob,
-            config=config,
-        )
-    except Exception:
-        logger.exception("classify[%s]: explain gagal, lanjut tanpa penjelasan", key)
-        explanation = {}
+    explanation = template_fallback(text=payload.text, label=label, confidence=prob)
     t_exp = time.perf_counter()
 
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
@@ -190,11 +188,20 @@ def classify():
             send_alert_push_to_parents(child_uid=uid, alert_data=alert_data)
         except Exception:
             logger.exception("classify[%s]: push gagal (alert tetap tersimpan)", key)
+
+        import threading
+
+        threading.Thread(
+            target=_fetch_explanation_async,
+            args=(payload.dedup_key, payload.text, label, prob, config, key),
+            name="gemini-explain",
+            daemon=True,
+        ).start()
     t_push = time.perf_counter()
 
     logger.info(
         "latency[%s]: path=alerted pre_ms=%.0f classify_ms=%.0f explain_ms=%.0f "
-        "write_ms=%.0f push_ms=%.0f total_ms=%.0f nls_to_backend_ms=%d explain_ok=%s",
+        "write_ms=%.0f push_ms=%.0f total_ms=%.0f nls_to_backend_ms=%d",
         key,
         (t_pre - t_start) * 1000,
         (t_clf - t_pre) * 1000,
@@ -203,7 +210,6 @@ def classify():
         (t_push - t_write) * 1000,
         (t_push - t_start) * 1000,
         now_ms - alert_data["waktu"],
-        explanation.get("sumber") == "gemini",
     )
 
     return jsonify(action="alerted"), 200
@@ -220,3 +226,32 @@ def _posted_at_ms(value: str, default: int) -> int:
         return int(dt.timestamp() * 1000)
     except ValueError:
         return default
+
+
+def _fetch_explanation_async(
+    dedup_key: str, text: str, label: str, prob: float, config, key: str
+) -> None:
+    """Panggil Gemini di background dan timpa penjelasan alert bila berhasil.
+
+    Jalan setelah response /classify sudah dikirim, jadi aman menunggu
+    sampai ~10 detik (lihat explainer.py) tanpa menahan alert/push.
+    """
+    from app.services.explainer import explain
+    from app.services.alert_store import update_alert_explanation
+
+    try:
+        explanation = explain(text=text, label=label, confidence=prob, config=config)
+    except Exception:
+        logger.exception("classify[%s]: explain (background) gagal", key)
+        return
+
+    if explanation.get("sumber") != "gemini":
+        # Tetap gagal/fallback -- alert sudah punya teks template placeholder
+        # yang sama persis, tidak perlu update.
+        return
+
+    update_alert_explanation(
+        dedup_key=dedup_key,
+        penjelasan=explanation.get("penjelasan", ""),
+        kata_kunci=explanation.get("kata_kunci", []),
+    )

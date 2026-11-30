@@ -12,16 +12,12 @@ from flask import Blueprint, current_app, g, jsonify, request
 from flask_limiter.util import get_remote_address
 
 from app import limiter
-from app.auth import require_auth
+from app.auth import require_auth, uid_or_remote_address
 from app.errors import GuardianError
 
 logger = logging.getLogger(__name__)
 
 pairing_bp = Blueprint("pairing", __name__, url_prefix="/api/v1/pairing")
-
-
-def _uid_key() -> str:
-    return getattr(g, "uid", None) or get_remote_address()
 
 
 def _limit_uid() -> str:
@@ -51,7 +47,7 @@ def _code_from_body() -> str:
 
 @pairing_bp.route("/code", methods=["POST"])
 @require_auth
-@limiter.limit(_limit_uid, key_func=_uid_key)
+@limiter.limit(_limit_uid, key_func=uid_or_remote_address)
 def create_code():
     """Buat kode pairing baru. Hanya role child."""
     _require_role("child", "generate a pairing code")
@@ -84,7 +80,7 @@ def cancel():
 
 @pairing_bp.route("/validate", methods=["POST"])
 @require_auth
-@limiter.limit(_limit_uid, key_func=_uid_key)
+@limiter.limit(_limit_uid, key_func=uid_or_remote_address)
 @limiter.limit(_limit_ip, key_func=get_remote_address)
 def validate():
     """Pratinjau kode (nama/foto anak) tanpa menebusnya. Hanya role parent."""
@@ -99,7 +95,7 @@ def validate():
 
 @pairing_bp.route("/redeem", methods=["POST"])
 @require_auth
-@limiter.limit(_limit_uid, key_func=_uid_key)
+@limiter.limit(_limit_uid, key_func=uid_or_remote_address)
 @limiter.limit(_limit_ip, key_func=get_remote_address)
 def redeem():
     """Tebus kode dan buat pairing. Hanya role parent."""

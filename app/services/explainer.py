@@ -17,8 +17,7 @@ _TIMEOUT_S = 10
 
 # Retry hanya untuk error transient (429 kuota/rate limit, 503 server sedang
 # sibuk, 504 gateway timeout) -- bukan 404 (model salah) atau error lain yang
-# tidak akan membaik walau dicoba ulang. Request ini sinkron di dalam
-# /classify dan menahan respons ke NLS, jadi backoff harus pendek.
+# tidak akan membaik walau dicoba ulang.
 _RETRYABLE_CODES = {429, 503, 504}
 _MAX_RETRIES = 2
 _BACKOFF_BASE_S = 1.0
@@ -39,8 +38,13 @@ def _load_system_prompt() -> str:
     return _SYSTEM_PROMPT
 
 
-def _template_fallback(text: str, label: str, confidence: float) -> Dict[str, Any]:
-    """Return a static explanation when the LLM is not available."""
+def template_fallback(text: str, label: str, confidence: float) -> Dict[str, Any]:
+    """Return a static explanation when the LLM is not available.
+
+    Juga dipakai sebagai isi awal alert (lihat classify.py) sebelum Gemini
+    sempat dipanggil di background -- supaya alert & push tidak menunggu
+    Gemini, yang kadang perlu hampir 10 detik untuk menjawab.
+    """
     return {
         "penjelasan": (
             "Pesan ini terdeteksi mengandung indikasi perundungan "
@@ -64,7 +68,7 @@ def explain(
     """
     if not config.GEMINI_API_KEY:
         logger.info("No GEMINI_API_KEY configured; using template fallback")
-        return _template_fallback(text, label, confidence)
+        return template_fallback(text, label, confidence)
 
     try:
         from google import genai
@@ -121,4 +125,4 @@ def explain(
 
     except Exception:
         logger.exception("Gemini explanation call failed; using template fallback")
-        return _template_fallback(text, label, confidence)
+        return template_fallback(text, label, confidence)

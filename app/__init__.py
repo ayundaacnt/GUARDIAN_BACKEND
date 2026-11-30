@@ -6,6 +6,7 @@ import os
 from flask import Flask, jsonify
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from app.config import Config
 from app.errors import register_error_handlers
@@ -28,6 +29,11 @@ def create_app(config: Config | None = None) -> Flask:
         Configured Flask application.
     """
     app = Flask(__name__)
+
+    # Di server, semua request lewat satu Nginx di depan Gunicorn -- tanpa
+    # ini, request.remote_addr selalu IP proxy (bukan IP klien), sehingga
+    # rate limit per-IP/per-akun jadi dipukul rata untuk semua pengguna.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1)
 
     if config is None:
         config = Config()

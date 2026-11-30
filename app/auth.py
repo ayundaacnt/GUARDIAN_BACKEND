@@ -4,10 +4,21 @@ import functools
 import logging
 
 from flask import g, request, jsonify
+from flask_limiter.util import get_remote_address
 
 from app.firebase_admin_client import get_firestore, get_auth
 
 logger = logging.getLogger(__name__)
+
+
+def uid_or_remote_address() -> str:
+    """Kunci rate-limit: uid akun (dari require_auth) atau IP kalau tak ada.
+
+    Di belakang Nginx semua request tampak berasal dari satu IP proxy, jadi
+    endpoint yang butuh batas per pengguna (bukan per IP) harus pakai ini,
+    bukan get_remote_address() langsung.
+    """
+    return getattr(g, "uid", None) or get_remote_address()
 
 
 def require_auth(fn):

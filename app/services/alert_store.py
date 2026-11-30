@@ -43,6 +43,27 @@ def write_alert(dedup_key: str, data: Dict[str, Any]) -> bool:
         raise
 
 
+def update_alert_explanation(dedup_key: str, penjelasan: str, kata_kunci: list) -> None:
+    """Timpa penjelasan/kata_kunci alert yang sudah tersimpan.
+
+    Dipakai saat penjelasan Gemini selesai di background, setelah alert
+    sempat ditulis & push dikirim dengan teks template placeholder (lihat
+    classify.py) supaya orang tua tidak menunggu Gemini untuk dapat alert.
+    """
+    from app.firebase_admin_client import get_firestore
+
+    try:
+        get_firestore().collection("alerts").document(dedup_key).update({
+            "penjelasan": penjelasan,
+            "kata_kunci": kata_kunci,
+        })
+        logger.info("Alert explanation updated (Gemini): dedup_key=%s", dedup_key)
+    except Exception:
+        logger.exception(
+            "Failed to update alert explanation: dedup_key=%s", dedup_key
+        )
+
+
 def count_alerts_from_sender(uid_anak: str, pengirim: str) -> int:
     """Jumlah alert bully yang SUDAH TERSIMPAN dari pengirim ini ke anak ini.
 
