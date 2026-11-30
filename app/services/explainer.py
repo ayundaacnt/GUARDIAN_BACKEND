@@ -7,12 +7,18 @@ pipeline never breaks.
 import json
 import logging
 import os
+import time
 from typing import Any, Dict
 
 logger = logging.getLogger(__name__)
 
 # Google menolak deadline di bawah 10 detik (400 INVALID_ARGUMENT).
 _TIMEOUT_S = 10
+
+# Retry hanya untuk 429 (kuota/rate limit) -- request ini sinkron di dalam
+# /classify dan menahan respons ke NLS, jadi backoff harus pendek.
+_MAX_RETRIES = 2
+_BACKOFF_BASE_S = 1.0
 
 _SYSTEM_PROMPT: str | None = None
 
@@ -59,6 +65,7 @@ def explain(
 
     try:
         from google import genai
+        from google.genai import errors as genai_errors
 
         client = genai.Client(api_key=config.GEMINI_API_KEY)
 
@@ -70,17 +77,32 @@ def explain(
             f"---BEGIN MESSAGE---\n{text}\n---END MESSAGE---"
         )
 
-        response = client.models.generate_content(
-            model=config.GEMINI_MODEL,
-            contents=user_content,
-            config=genai.types.GenerateContentConfig(
-                system_instruction=system_prompt,
-                temperature=0.3,
-                max_output_tokens=512,
-                # Tanpa batas waktu, Gemini yang macet menahan alert & push.
-                http_options=genai.types.HttpOptions(timeout=int(_TIMEOUT_S * 1000)),
-            ),
+        gen_config = genai.types.GenerateContentConfig(
+            system_instruction=system_prompt,
+            temperature=0.3,
+            max_output_tokens=512,
+            # Tanpa batas waktu, Gemini yang macet menahan alert & push.
+            http_options=genai.types.HttpOptions(timeout=int(_TIMEOUT_S * 1000)),
         )
+
+        response = None
+        for attempt in range(_MAX_RETRIES + 1):
+            try:
+                response = client.models.generate_content(
+                    model=config.GEMINI_MODEL,
+                    contents=user_content,
+                    config=gen_config,
+                )
+                break
+            except genai_errors.APIError as exc:
+                if exc.code != 429 or attempt == _MAX_RETRIES:
+                    raise
+                delay = _BACKOFF_BASE_S * (2 ** attempt)
+                logger.warning(
+                    "Gemini 429 (percobaan %d/%d), tunggu %.1fs lalu coba lagi",
+                    attempt + 1, _MAX_RETRIES + 1, delay,
+                )
+                time.sleep(delay)
 
         raw = response.text.strip()
         # Try to parse JSON from the response.

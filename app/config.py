@@ -12,7 +12,7 @@ class Config:
             "FIREBASE_CREDENTIALS_PATH", ""
         )
         self.GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
-        self.GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.0-flash-lite")
+        self.GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
         self.MODEL_DIR: str = os.getenv("MODEL_DIR", "models")
         self.MODEL_FILE: str = os.getenv("MODEL_FILE", "best_weights.pt")
