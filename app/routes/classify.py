@@ -113,8 +113,7 @@ def classify():
             prob_bully=round(prob, 3),
         ), 200
 
-    # ---- bully path: store (template placeholder) + push, lalu Gemini di background ----
-    from app.services.explainer import template_fallback
+    # ---- bully path: store (penjelasan kosong) + push, lalu Gemini di background ----
     from app.services.alert_store import alert_exists, count_alerts_from_sender, write_alert
     from app.services.push import send_alert_push_to_parents
 
@@ -130,11 +129,13 @@ def classify():
 
     # Penjelasan asli Gemini butuh sampai ~10 detik (lihat explainer.py) dan
     # kadang timeout -- itu tidak boleh menahan alert & push ke orang tua.
-    # Alert ditulis dulu dengan teks template placeholder, lalu Gemini
-    # dipanggil di thread terpisah dan menimpa penjelasan/kata_kunci begitu
-    # selesai (lihat _fetch_explanation_async di bawah).
+    # Alert ditulis dulu dengan penjelasan KOSONG (bukan teks template) supaya
+    # orang tua tidak mengira template itu analisis Gemini yang sebenarnya.
+    # Gemini dipanggil di thread terpisah; kalau berhasil, penjelasan asli
+    # ditimpakan -- kalau gagal/timeout, baru teks template dipasang sebagai
+    # fallback terakhir (lihat _fetch_explanation_async di bawah).
     t_exp0 = time.perf_counter()
-    explanation = template_fallback(text=payload.text, label=label, confidence=prob)
+    explanation = {"penjelasan": "", "kata_kunci": []}
     t_exp = time.perf_counter()
 
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
@@ -231,10 +232,13 @@ def _posted_at_ms(value: str, default: int) -> int:
 def _fetch_explanation_async(
     dedup_key: str, text: str, label: str, prob: float, config, key: str
 ) -> None:
-    """Panggil Gemini di background dan timpa penjelasan alert bila berhasil.
+    """Panggil Gemini di background dan isi penjelasan alert yang tadinya kosong.
 
     Jalan setelah response /classify sudah dikirim, jadi aman menunggu
-    sampai ~10 detik (lihat explainer.py) tanpa menahan alert/push.
+    sampai ~10 detik (lihat explainer.py) tanpa menahan alert/push. Alert
+    ditulis dengan penjelasan kosong (lihat classify()), jadi di sini SELALU
+    diisi -- entah hasil Gemini asli, atau teks template kalau explain()
+    sendiri sudah menyerah (retry habis / semua gagal).
     """
     from app.services.explainer import explain
     from app.services.alert_store import update_alert_explanation
@@ -242,13 +246,10 @@ def _fetch_explanation_async(
     try:
         explanation = explain(text=text, label=label, confidence=prob, config=config)
     except Exception:
-        logger.exception("classify[%s]: explain (background) gagal", key)
-        return
+        logger.exception("classify[%s]: explain (background) gagal total", key)
+        from app.services.explainer import template_fallback
 
-    if explanation.get("sumber") != "gemini":
-        # Tetap gagal/fallback -- alert sudah punya teks template placeholder
-        # yang sama persis, tidak perlu update.
-        return
+        explanation = template_fallback(text=text, label=label, confidence=prob)
 
     update_alert_explanation(
         dedup_key=dedup_key,
