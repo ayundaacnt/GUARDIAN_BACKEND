@@ -7,7 +7,6 @@ pipeline never breaks.
 import json
 import logging
 import os
-import time
 from typing import Any, Dict
 
 logger = logging.getLogger(__name__)
@@ -15,12 +14,16 @@ logger = logging.getLogger(__name__)
 # Google menolak deadline di bawah 10 detik (400 INVALID_ARGUMENT).
 _TIMEOUT_S = 10
 
-# Retry hanya untuk error transient (429 kuota/rate limit, 503 server sedang
-# sibuk, 504 gateway timeout) -- bukan 404 (model salah) atau error lain yang
-# tidak akan membaik walau dicoba ulang.
-_RETRYABLE_CODES = {429, 503, 504}
-_MAX_RETRIES = 2
-_BACKOFF_BASE_S = 1.0
+# Kode transient yang layak dicoba ulang -- bukan 404 (model salah), 400
+# (request salah), atau 401/403 (API key salah), yang tidak akan membaik
+# walau dicoba ulang. SDK google-genai juga otomatis meng-retry error
+# jaringan lokal (httpx timeout/connect error sebelum Google sempat
+# menjawab) walau tidak masuk daftar kode HTTP ini.
+# Dipanggil dari thread terpisah (lihat classify.py), bukan di jalur
+# /classify yang sinkron, jadi aman memakai backoff SDK yang lebih panjang
+# (default: 5 percobaan, 1-2-4-8 detik) daripada retry manual sebelumnya.
+_RETRYABLE_HTTP_CODES = (408, 429, 500, 502, 503, 504)
+_RETRY_ATTEMPTS = 5
 
 _SYSTEM_PROMPT: str | None = None
 
@@ -72,7 +75,6 @@ def explain(
 
     try:
         from google import genai
-        from google.genai import errors as genai_errors
 
         client = genai.Client(api_key=config.GEMINI_API_KEY)
 
@@ -88,28 +90,24 @@ def explain(
             system_instruction=system_prompt,
             temperature=0.3,
             max_output_tokens=512,
-            # Tanpa batas waktu, Gemini yang macet menahan alert & push.
-            http_options=genai.types.HttpOptions(timeout=int(_TIMEOUT_S * 1000)),
+            http_options=genai.types.HttpOptions(
+                # Tanpa batas waktu, Gemini yang macet menahan update alert.
+                timeout=int(_TIMEOUT_S * 1000),
+                # Retry bawaan SDK (tenacity): mati secara default kalau
+                # tidak diset. Ini juga otomatis meng-retry httpx
+                # TimeoutException/ConnectError, bukan cuma kode HTTP.
+                retry_options=genai.types.HttpRetryOptions(
+                    attempts=_RETRY_ATTEMPTS,
+                    http_status_codes=_RETRYABLE_HTTP_CODES,
+                ),
+            ),
         )
 
-        response = None
-        for attempt in range(_MAX_RETRIES + 1):
-            try:
-                response = client.models.generate_content(
-                    model=config.GEMINI_MODEL,
-                    contents=user_content,
-                    config=gen_config,
-                )
-                break
-            except genai_errors.APIError as exc:
-                if exc.code not in _RETRYABLE_CODES or attempt == _MAX_RETRIES:
-                    raise
-                delay = _BACKOFF_BASE_S * (2 ** attempt)
-                logger.warning(
-                    "Gemini %s (percobaan %d/%d), tunggu %.1fs lalu coba lagi",
-                    exc.code, attempt + 1, _MAX_RETRIES + 1, delay,
-                )
-                time.sleep(delay)
+        response = client.models.generate_content(
+            model=config.GEMINI_MODEL,
+            contents=user_content,
+            config=gen_config,
+        )
 
         raw = response.text.strip()
         # Try to parse JSON from the response.
