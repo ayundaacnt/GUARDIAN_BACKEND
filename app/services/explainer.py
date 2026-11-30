@@ -15,8 +15,11 @@ logger = logging.getLogger(__name__)
 # Google menolak deadline di bawah 10 detik (400 INVALID_ARGUMENT).
 _TIMEOUT_S = 10
 
-# Retry hanya untuk 429 (kuota/rate limit) -- request ini sinkron di dalam
+# Retry hanya untuk error transient (429 kuota/rate limit, 503 server sedang
+# sibuk, 504 gateway timeout) -- bukan 404 (model salah) atau error lain yang
+# tidak akan membaik walau dicoba ulang. Request ini sinkron di dalam
 # /classify dan menahan respons ke NLS, jadi backoff harus pendek.
+_RETRYABLE_CODES = {429, 503, 504}
 _MAX_RETRIES = 2
 _BACKOFF_BASE_S = 1.0
 
@@ -95,12 +98,12 @@ def explain(
                 )
                 break
             except genai_errors.APIError as exc:
-                if exc.code != 429 or attempt == _MAX_RETRIES:
+                if exc.code not in _RETRYABLE_CODES or attempt == _MAX_RETRIES:
                     raise
                 delay = _BACKOFF_BASE_S * (2 ** attempt)
                 logger.warning(
-                    "Gemini 429 (percobaan %d/%d), tunggu %.1fs lalu coba lagi",
-                    attempt + 1, _MAX_RETRIES + 1, delay,
+                    "Gemini %s (percobaan %d/%d), tunggu %.1fs lalu coba lagi",
+                    exc.code, attempt + 1, _MAX_RETRIES + 1, delay,
                 )
                 time.sleep(delay)
 
