@@ -39,7 +39,25 @@ class Config:
         # alert IDENTIK dengan sebelum kalibrasi diterapkan -- recall=0.712,
         # fpr=0.072, presisi=0.879 (test n=1347). JANGAN ubah salah satu
         # (TEMPERATURE atau BULLY_THRESHOLD) tanpa mengubah yang lain.
+        #
+        # Ini LANTAI ambang: di bawahnya pesan dibuang untuk semua orang tua.
+        # Ambang sebenarnya dipilih tiap orang tua (lihat THRESHOLD_LEVELS).
         self.BULLY_THRESHOLD: float = float(os.getenv("BULLY_THRESHOLD", "0.6764"))
+
+        # Tingkat ambang yang bisa dipilih orang tua di Pengaturan, dalam
+        # ruang probabilitas terkalibrasi yang sama dengan BULLY_THRESHOLD.
+        #   ketat   -> peringatan paling banyak (juga yang skornya menengah)
+        #   sedang  -> keseimbangan; DEFAULT
+        #   longgar -> hanya yang model sangat yakin, alarm palsu paling sedikit
+        # "Ketat" sengaja = BULLY_THRESHOLD sehingga perilakunya sama dengan
+        # sebelum fitur ini ada. Nilai yang sama ada di app Flutter
+        # (lib/core/alert_sensitivity.dart): ubah keduanya bersamaan.
+        self.THRESHOLD_LEVELS: dict = {
+            "ketat": self.BULLY_THRESHOLD,
+            "sedang": 0.80,
+            "longgar": 0.90,
+        }
+        self.DEFAULT_THRESHOLD_LEVEL: str = "sedang"
 
         raw_packages = os.getenv(
             "MONITORED_PACKAGES",

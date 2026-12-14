@@ -55,7 +55,7 @@ def send_alert_push(
 
     notification = messaging.Notification(
         title="Peringatan Guardian",
-        body=alert_data.get("penjelasan", "Pesan terdeteksi mengandung perundungan."),
+        body=alert_data.get("penjelasan") or "Pesan terdeteksi mengandung indikasi perundungan.",
     )
 
     data_payload = {
@@ -92,10 +92,16 @@ def send_alert_push(
     return tokens
 
 
-def send_alert_push_to_parents(child_uid: str, alert_data: Dict[str, Any]) -> int:
-    """Kirim push ke SEMUA orang tua yang berpasangan dengan anak ini.
+def send_alert_push_to_parents(
+    child_uid: str,
+    alert_data: Dict[str, Any],
+    thresholds: Optional[Dict[str, float]] = None,
+) -> int:
+    """Kirim push ke orang tua yang berpasangan dengan anak ini.
 
     - Orang tua dicari dari koleksi ``pairings`` (uid_anak == child_uid).
+    - Bila ``thresholds`` ({uid_orangtua: ambang}) diberikan, orang tua yang
+      ambangnya di atas skor alert ini dilewati: itu pilihan mereka sendiri.
     - Token yang juga tersimpan di akun anak dibuang (itu token HP anak).
     - Satu token tidak dikirimi dua kali walau ada di dua akun orang tua.
 
@@ -112,7 +118,11 @@ def send_alert_push_to_parents(child_uid: str, alert_data: Dict[str, Any]) -> in
 
     skip = set(_collect_tokens(db, child_uid))
     total = 0
+    score = float(alert_data.get("confidence", 0.0))
     for parent_uid in parent_uids:
+        if thresholds is not None and score < thresholds.get(parent_uid, 0.0):
+            logger.info("Push skipped: skor di bawah ambang orang tua ini")
+            continue
         sent = send_alert_push(parent_uid, alert_data, exclude_tokens=skip)
         skip.update(sent)
         total += len(sent)
