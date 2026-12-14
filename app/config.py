@@ -34,7 +34,7 @@ class Config:
         # sarkasme cenderung berskor menengah, bukan ekstrem.
         #
         # NILAI INI SUDAH DALAM RUANG PROBABILITAS TERKALIBRASI (lihat
-        # classifier.py TEMPERATURE=0.55). 0.6764 adalah konversi dari ambang
+        # classifier.py TEMPERATURE=0.548). 0.6770 adalah konversi dari ambang
         # mentah 0.6 (logit_cutoff / T lalu sigmoid), dipilih supaya keputusan
         # alert IDENTIK dengan sebelum kalibrasi diterapkan -- recall=0.712,
         # fpr=0.072, presisi=0.879 (test n=1347). JANGAN ubah salah satu
@@ -42,7 +42,7 @@ class Config:
         #
         # Ini LANTAI ambang: di bawahnya pesan dibuang untuk semua orang tua.
         # Ambang sebenarnya dipilih tiap orang tua (lihat THRESHOLD_LEVELS).
-        self.BULLY_THRESHOLD: float = float(os.getenv("BULLY_THRESHOLD", "0.6764"))
+        self.BULLY_THRESHOLD: float = float(os.getenv("BULLY_THRESHOLD", "0.6770"))
 
         # Tingkat ambang yang bisa dipilih orang tua di Pengaturan, dalam
         # ruang probabilitas terkalibrasi yang sama dengan BULLY_THRESHOLD.
