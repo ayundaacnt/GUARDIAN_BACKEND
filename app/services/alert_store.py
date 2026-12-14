@@ -43,12 +43,18 @@ def write_alert(dedup_key: str, data: Dict[str, Any]) -> bool:
         raise
 
 
-def update_alert_explanation(dedup_key: str, penjelasan: str, kata_kunci: list) -> None:
+def update_alert_explanation(
+    dedup_key: str,
+    penjelasan: str,
+    kata_kunci: list,
+    sumber: str,
+    explain_ms: float,
+) -> None:
     """Timpa penjelasan/kata_kunci alert yang sudah tersimpan.
 
-    Dipakai saat penjelasan Gemini selesai di background, setelah alert
-    sempat ditulis & push dikirim dengan teks template placeholder (lihat
-    classify.py) supaya orang tua tidak menunggu Gemini untuk dapat alert.
+    Dipakai saat penjelasan selesai di background, setelah alert sempat
+    ditulis & push dikirim dengan penjelasan kosong (lihat classify.py)
+    supaya orang tua tidak menunggu Gemini untuk dapat alert.
     """
     from app.firebase_admin_client import get_firestore
 
@@ -57,32 +63,45 @@ def update_alert_explanation(dedup_key: str, penjelasan: str, kata_kunci: list) 
             "penjelasan": penjelasan,
             "kata_kunci": kata_kunci,
         })
-        logger.info("Alert explanation updated (Gemini): dedup_key=%s", dedup_key)
+        logger.info(
+            "Alert explanation updated: dedup_key=%s sumber=%s explain_ms=%.0f",
+            dedup_key, sumber, explain_ms,
+        )
     except Exception:
         logger.exception(
             "Failed to update alert explanation: dedup_key=%s", dedup_key
         )
 
 
-def count_alerts_from_sender(uid_anak: str, pengirim: str) -> int:
-    """Jumlah alert bully yang SUDAH TERSIMPAN dari pengirim ini ke anak ini.
+def next_alert_sequence_for_sender(uid_anak: str, pengirim: str) -> int:
+    """Nomor urut alert bully ke-berapa dari pengirim ini ke anak ini.
 
-    Belum termasuk alert yang baru akan ditulis -- caller yang tambah +1.
+    Dulu dihitung dengan query count() lalu +1 di caller, dalam dua langkah
+    terpisah yang tidak atomik. Kalau beberapa pesan dari pengirim yang sama
+    diklasifikasi hampir bersamaan (mis. WhatsApp mengirim beberapa pesan
+    beruntun), dua request bisa membaca count yang sama sebelum salah satunya
+    sempat menulis, menghasilkan nomor yang tidak berurutan (mis. 3 lalu 2).
+    Counter per-pengirim di sini di-increment lewat transaksi Firestore
+    supaya baca+tulis jadi satu operasi atomik.
     """
+    from firebase_admin import firestore as fa_firestore
+
     from app.firebase_admin_client import get_firestore
 
     db = get_firestore()
-    query = (
-        db.collection("alerts")
-        .where("uid_anak", "==", uid_anak)
-        .where("pengirim", "==", pengirim)
+    counter_ref = db.collection("alert_sender_counters").document(
+        f"{uid_anak}__{pengirim}"
     )
-    try:
-        result = query.count().get()
-        return result[0][0].value
-    except AttributeError:
-        # fallback kalau google-cloud-firestore di server belum dukung count()
-        return sum(1 for _ in query.stream())
+
+    @fa_firestore.transactional
+    def _increment(transaction: fa_firestore.Transaction) -> int:
+        snap = counter_ref.get(transaction=transaction)
+        current = snap.get("jumlah") if snap.exists else 0
+        new_value = (current or 0) + 1
+        transaction.set(counter_ref, {"jumlah": new_value}, merge=True)
+        return new_value
+
+    return _increment(db.transaction())
 
 
 def parent_uids_for_child(child_uid: str) -> List[str]:
@@ -98,6 +117,35 @@ def parent_uids_for_child(child_uid: str) -> List[str]:
             if parent_uid not in uids:
                 uids.append(parent_uid)
     return uids
+
+
+def threshold_for_level(level: Any, config) -> float:
+    """Ambang probabilitas untuk satu tingkat pilihan orang tua.
+
+    Nilai kosong / tidak dikenal jatuh ke tingkat default, supaya dokumen
+    user lama (tanpa pilihan) dan data rusak tidak pernah membuat alert hilang
+    atau server error.
+    """
+    levels = config.THRESHOLD_LEVELS
+    if isinstance(level, str) and level in levels:
+        return levels[level]
+    return levels[config.DEFAULT_THRESHOLD_LEVEL]
+
+
+def parent_thresholds_for_child(child_uid: str, config) -> Dict[str, float]:
+    """Ambang tiap orang tua anak ini: ``{uid_orangtua: ambang}``.
+
+    Dibaca dari ``users/{uid}.tingkat_ambang`` (diatur orang tua di app).
+    Kosong bila anak tidak punya pairing aktif.
+    """
+    from app.firebase_admin_client import get_firestore
+
+    db = get_firestore()
+    result: Dict[str, float] = {}
+    for parent_uid in parent_uids_for_child(child_uid):
+        data = db.collection("users").document(parent_uid).get().to_dict() or {}
+        result[parent_uid] = threshold_for_level(data.get("tingkat_ambang"), config)
+    return result
 
 
 def _tokens_of(db, uid: str) -> List[str]:

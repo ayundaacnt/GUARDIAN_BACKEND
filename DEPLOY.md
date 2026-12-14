@@ -83,15 +83,24 @@ Salin dari `.env.example`, lalu pastikan:
 PRELOAD_MODEL=true          # wajib: model dimuat saat start, bukan saat request pertama
 MODEL_DIR=models
 MODEL_FILE=best_weights.pt
-BULLY_THRESHOLD=0.6
+BULLY_THRESHOLD=0.6764
 FIREBASE_CREDENTIALS_PATH=/opt/guardian/backend/serviceAccountKey.json
 GEMINI_API_KEY=...
 LOG_LEVEL=INFO
 ```
 
-`BULLY_THRESHOLD=0.6` ditetapkan dari pengujian perangkat: pada ambang 0.7,
-perundungan terselubung (mis. sindiran soal fisik) hanya mencapai 0.62 dan
-tidak pernah sampai ke orang tua.
+`BULLY_THRESHOLD=0.6764` adalah ambang operasional 0,6 di ruang probabilitas
+mentah (0,6764 setelah kalibrasi temperature scaling, lihat `config.py`),
+hasil evaluasi: recall 0,712, FPR 0,072, presisi 0,879 (test n=1347). Ambang
+0,7 sempat dipertimbangkan sebagai alternatif yang lebih ketat (recall 0,582,
+FPR 0,030), tapi ditolak karena perundungan terselubung (mis. sindiran soal
+fisik) hanya mencapai skor ~0,62 dan tidak pernah sampai ke orang tua.
+
+`BULLY_THRESHOLD` kini berfungsi sebagai **lantai** (= tingkat "Ketat"). Ambang
+sebenarnya dipilih tiap orang tua di app (Ketat 0,6764 / Sedang 0,80 /
+Longgar 0,90; default Sedang), dibaca backend dari `users/{uid}.tingkat_ambang`.
+Definisinya ada di `THRESHOLD_LEVELS` pada `app/config.py` dan harus sama
+dengan `app/lib/core/alert_sensitivity.dart`.
 
 ---
 

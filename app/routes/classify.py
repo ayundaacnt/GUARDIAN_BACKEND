@@ -114,7 +114,13 @@ def classify():
         ), 200
 
     # ---- bully path: store (penjelasan kosong) + push, lalu Gemini di background ----
-    from app.services.alert_store import alert_exists, count_alerts_from_sender, write_alert
+    from app.services.alert_store import (
+        alert_exists,
+        next_alert_sequence_for_sender,
+        parent_thresholds_for_child,
+        threshold_for_level,
+        write_alert,
+    )
     from app.services.push import send_alert_push_to_parents
 
     # Pesan yang sudah pernah di-alert (dikirim ulang oleh NLS) tidak perlu
@@ -126,6 +132,29 @@ def classify():
             key, key, (time.perf_counter() - t_start) * 1000,
         )
         return jsonify(action="alerted"), 200
+
+    # ---- ambang pilihan orang tua ----
+    # Tiap orang tua memilih tingkat ambangnya sendiri (Pengaturan). Alert
+    # hanya disimpan bila skornya lolos ambang SETIDAKNYA satu orang tua;
+    # push dikirim per orang tua sesuai ambangnya, dan app menyaring tampilan
+    # dengan ambang pemiliknya. Pesan di bawah ambang semua orang tua dibuang
+    # seperti pesan non-bully: tidak disimpan, tidak dikirim ke Gemini.
+    thresholds = parent_thresholds_for_child(uid, config)
+    lowest = min(
+        thresholds.values(), default=threshold_for_level(None, config)
+    )
+    if prob < lowest:
+        logger.info(
+            "latency[%s]: path=below_parent_threshold prob_bully=%.3f "
+            "ambang_terendah=%.4f total_ms=%.0f",
+            key, prob, lowest, (time.perf_counter() - t_start) * 1000,
+        )
+        return jsonify(
+            action="ok",
+            reason="below_parent_threshold",
+            label=label,
+            prob_bully=round(prob, 3),
+        ), 200
 
     # Penjelasan asli Gemini butuh sampai ~10 detik (lihat explainer.py) dan
     # kadang timeout -- itu tidak boleh menahan alert & push ke orang tua.
@@ -150,10 +179,12 @@ def classify():
             key,
         )
 
-    # Pesan dari pengirim yang sama yang sudah pernah ter-alert sebelumnya.
-    # Alert tetap dikirim walau ini kejadian pertama -- angka ini hanya
-    # informasi tambahan bagi orang tua, bukan gate penahan alert.
-    jumlah_sebelumnya = count_alerts_from_sender(uid_anak=uid, pengirim=payload.sender)
+    # Nomor urut alert bully ke-berapa dari pengirim ini. Alert tetap dikirim
+    # walau ini kejadian pertama -- angka ini hanya informasi tambahan bagi
+    # orang tua, bukan gate penahan alert.
+    jumlah_alert_pengirim_ini = next_alert_sequence_for_sender(
+        uid_anak=uid, pengirim=payload.sender
+    )
 
     alert_data = {
         # Nama field mengikuti spec Firestore yang dibaca app (Indonesia).
@@ -171,7 +202,7 @@ def classify():
         "penjelasan": explanation.get("penjelasan", ""),
         "kata_kunci": explanation.get("kata_kunci", []),
         "status_tinjau": "belum",
-        "jumlah_alert_pengirim_ini": jumlah_sebelumnya + 1,
+        "jumlah_alert_pengirim_ini": jumlah_alert_pengirim_ini,
     }
 
     # Kalau penulisan gagal, biarkan error naik (jangan balas 200 palsu).
@@ -186,7 +217,9 @@ def classify():
     # Push gagal tidak membatalkan alert yang sudah tersimpan.
     if created:
         try:
-            send_alert_push_to_parents(child_uid=uid, alert_data=alert_data)
+            send_alert_push_to_parents(
+                child_uid=uid, alert_data=alert_data, thresholds=thresholds
+            )
         except Exception:
             logger.exception("classify[%s]: push gagal (alert tetap tersimpan)", key)
 
@@ -243,6 +276,7 @@ def _fetch_explanation_async(
     from app.services.explainer import explain
     from app.services.alert_store import update_alert_explanation
 
+    t0 = time.perf_counter()
     try:
         explanation = explain(text=text, label=label, confidence=prob, config=config)
     except Exception:
@@ -250,9 +284,12 @@ def _fetch_explanation_async(
         from app.services.explainer import template_fallback
 
         explanation = template_fallback(text=text, label=label, confidence=prob)
+    explain_ms = (time.perf_counter() - t0) * 1000
 
     update_alert_explanation(
         dedup_key=dedup_key,
         penjelasan=explanation.get("penjelasan", ""),
         kata_kunci=explanation.get("kata_kunci", []),
+        sumber=explanation.get("sumber", "template"),
+        explain_ms=explain_ms,
     )

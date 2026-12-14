@@ -24,6 +24,7 @@ A message is bullying when it:
 - Do NOT state severity or priority levels.
 - Do NOT mention "re-analyzing", "upon further review", or similar phrases.
 - Do NOT add any keys beyond `penjelasan` and `kata_kunci`.
+- The classifier is a probabilistic model that can be wrong, so never state as fact that bullying happened or that the sender is a bully. If you name it, say "indikasi perundungan" (indication of bullying) or "berpotensi", never "perundungan" as a settled fact.
 
 ## Output format
 
