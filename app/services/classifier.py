@@ -36,9 +36,9 @@ TARGET_NAMES = ['non-bully', 'bully']   # 0 = non-bully, 1 = bully
 # Kalibrasi temperature scaling. Fit pada validation set terpisah (n=1346,
 # 0 overlap dengan test), divalidasi stabil via bootstrap 500x (95% CI
 # 0.49-0.605). Dievaluasi di test set: ECE 0.093->0.011, Brier 0.120->0.111.
-# PENTING: BULLY_THRESHOLD di config.py HARUS 0.6764 kalau T ini aktif --
+# PENTING: BULLY_THRESHOLD di config.py HARUS 0.6770 kalau T ini aktif --
 # konversi yang menjaga keputusan alert identik dengan sebelum kalibrasi.
-TEMPERATURE = 0.55
+TEMPERATURE = 0.548
 
 # Bobot kepala klasifikasi. Kalau salah satu ini tidak ada di checkpoint,
 # model akan memprediksi dengan bobot acak -> harus gagal keras, bukan diam.
